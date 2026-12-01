@@ -1,0 +1,72 @@
+# Deploys to the Bluehost server whenever main changes (or when run by hand
+# from the Actions tab). Builds the Vite assets here, because public/build is
+# not in git, then pulls the code on the server and clears Laravel's caches.
+#
+# Needs one repository secret: DEPLOY_SSH_KEY, the private half of a key whose
+# public half is in ~/.ssh/authorized_keys on the server.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time; a newer push waits for the running one to finish.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DEPLOY_HOST: unyilaysilver.com
+  DEPLOY_USER: yoyybimy
+  DEPLOY_PATH: /home2/yoyybimy/public_html/unyilaysilver
+  PHP: /usr/local/bin/php
+  # The server's public host key (not a secret), so the runner can trust it.
+  KNOWN_HOST: unyilaysilver.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQWzy10XlFGIONiRAxSBtVTvH/Y5rME51WHUwxPMhOb
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Build assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOST" > ~/.ssh/known_hosts
+          printf 'Host deploy\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n' "$DEPLOY_HOST" "$DEPLOY_USER" > ~/.ssh/config
+
+      - name: Pull code on the server
+        run: |
+          ssh deploy "set -e
+            cd '$DEPLOY_PATH'
+            before=\$(git rev-parse HEAD)
+            git pull --ff-only origin main
+            if git diff --name-only \"\$before\" HEAD | grep -qx composer.lock; then
+              if command -v composer >/dev/null; then
+                composer install --no-dev --optimize-autoloader --no-interaction
+              else
+                echo '::warning::composer.lock changed but composer is not on the server; run composer install by hand.'
+              fi
+            fi"
+
+      - name: Upload built assets
+        run: rsync -az --delete public/build/ "deploy:$DEPLOY_PATH/public/build/"
+
+      - name: Clear Laravel caches
+        run: ssh deploy "cd '$DEPLOY_PATH' && $PHP artisan optimize:clear"
