@@ -25,9 +25,30 @@ function initSlider(root) {
     const autoplayMs = 3500;
     const gap = 20;
 
-    // A slider with fewer real slides than perView can't loop meaningfully.
+    // A slider with fewer real slides than perView can't loop meaningfully:
+    // show them as a static row at the normal card width instead, otherwise
+    // each image renders at its natural size and overflows the screen.
     if (realCount <= perView) {
+        layoutStatic();
+        let staticResizeTimer;
+        window.addEventListener('resize', () => {
+            clearTimeout(staticResizeTimer);
+            staticResizeTimer = setTimeout(layoutStatic, 150);
+        });
         return;
+    }
+
+    function layoutStatic() {
+        const w = window.innerWidth;
+        const cards = w <= 640 ? perViewMobile : w <= 980 ? perViewTablet : perViewDesktop;
+        const slideWidth = (viewport.clientWidth - gap * (cards - 1)) / cards;
+        realSlides.forEach((slide, i) => {
+            slide.style.width = slideWidth + 'px';
+            slide.style.marginRight = i < realCount - 1 ? gap + 'px' : '0';
+        });
+        prevBtn?.style.setProperty('display', 'none');
+        nextBtn?.style.setProperty('display', 'none');
+        if (dotsWrap) dotsWrap.style.display = 'none';
     }
 
     function getPerView() {
